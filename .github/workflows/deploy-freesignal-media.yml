@@ -12,6 +12,7 @@ on:
       - 'public/tiktok*.txt'
       - 'src/worker.js'
       - 'src/slnews247_tiktok_oauth.js'
+      - 'src/slnews247_tiktok_draft.js'
       - 'src/slnews_vidiq_bridge.js'
       - 'scripts/test_slnews_vidiq_bridge.mjs'
       - 'wrangler.jsonc'
@@ -50,6 +51,7 @@ jobs:
           node --check src/slnews_vidiq_bridge.js
           node --test scripts/test_slnews_vidiq_bridge.mjs
           node --check src/slnews247_tiktok_oauth.js
+          node --check src/slnews247_tiktok_draft.js
           node --check src/tiktok_bridge.js
           node --check src/promo_media.js
           node scripts/test_promo_media.mjs
