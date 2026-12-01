@@ -1,0 +1,47 @@
+name: Diagnose EverydayKit build (no deployment)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vite.config.*'
+      - 'wrangler.jsonc'
+      - '.github/workflows/diagnose-build.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Check Worker syntax
+        run: |
+          node --check src/worker.js
+          node --check src/slnews247_tiktok_oauth.js
+          node --check src/slnews_vidiq_bridge.js
+      - name: Build website
+        run: npm run build
+      - name: Validate Cloudflare config without deploying
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          cfg=json.loads(Path("wrangler.jsonc").read_text())
+          assert cfg["name"] == "everydaykit"
+          assert cfg["main"] == "src/worker.js"
+          assert cfg["assets"]["directory"] == "./dist"
+          assert any(x["binding"] == "TIKTOK_AUTH" for x in cfg["kv_namespaces"])
+          assert Path("dist/index.html").exists()
+          print("PASS: source build and expected Worker bindings")
+          PY
