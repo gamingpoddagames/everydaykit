@@ -115,6 +115,17 @@ def verify_live():
     status, payload = public_request(missing)
     if status != 404:
         raise RuntimeError("Deployment not verified: a missing public video must return 404")
+    # Verify SL NEWS route without reading secrets.
+    status, body = public_request("/slnews247/auth/status")
+    if status != 200:
+        raise RuntimeError(f"SL NEWS OAuth status endpoint unavailable (HTTP {status})")
+    try:
+        news_status = json.loads(body)
+    except (ValueError, TypeError):
+        raise RuntimeError("SL NEWS OAuth status endpoint returned invalid JSON")
+    if news_status.get("service") != "SL NEWS 24/7 TikTok Sandbox":
+        raise RuntimeError("Unexpected SL NEWS OAuth service response")
+    print("SL NEWS OAuth route deployed; configured:", bool(news_status.get("configured")))
     output = Path("promotion_output")
     output.mkdir(exist_ok=True)
     receipt = {"worker": WORKER, "origin": ORIGIN,
