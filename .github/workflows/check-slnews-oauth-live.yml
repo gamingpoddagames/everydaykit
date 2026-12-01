@@ -1,5 +1,9 @@
 name: Monitor SL NEWS TikTok OAuth endpoint
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/check-slnews-oauth-live.yml'
   workflow_dispatch:
   schedule:
     - cron: '23 */6 * * *'
