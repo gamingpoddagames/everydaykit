@@ -1,5 +1,6 @@
 import {handleNewsVidiq} from "./slnews_vidiq_bridge.js";
 import {handleSLNewsAuth} from "./slnews247_tiktok_oauth.js";
+import {handleSLNewsDraft} from "./slnews247_tiktok_draft.js";
 import {handleTikTokCreatorCheck, handleTikTokPostingToken, handleTikTokDraftToken} from "./tiktok_bridge.js";
 import {handlePromoMediaUpload, handlePublicPromoVideo} from "./promo_media.js";
 // FreeSignal TikTok Login Kit — secure Cloudflare Worker OAuth callback.
@@ -170,6 +171,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/slnews247/vidiq/")) return handleNewsVidiq(request,env);
+    if (url.pathname === "/slnews247/draft-test") return handleSLNewsDraft(request,env);
     if (url.pathname.startsWith("/slnews247/auth/")) return handleSLNewsAuth(request,env);
     if (url.pathname === "/freesignal/api/buffer/media-upload") return handlePromoMediaUpload(request,env);
     if (url.pathname.startsWith("/freesignal/api/public-video/")) return handlePublicPromoVideo(request,env);
