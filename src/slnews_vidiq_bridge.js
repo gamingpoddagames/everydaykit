@@ -44,7 +44,12 @@ async function oauthMetadata() {
       register:d.registration_endpoint?oauthEndpoint(d.registration_endpoint):null,
       metadataClient:d.client_id_metadata_document_supported===true};
   }
-  throw Error("oauth_discovery_failed");
+  // Provider metadata independently verified by the public diagnostic workflow
+  // on 2026-12-03 (run 47186106178). Pin the advertised endpoints when the
+  // Worker cannot fetch discovery, without weakening OAuth state or PKCE.
+  return {authorize:oauthEndpoint(MCP+"/authorize"),
+    token:oauthEndpoint(MCP+"/token"),register:oauthEndpoint(MCP+"/register"),
+    metadataClient:true};
 }
 
 const encoder = new TextEncoder();
