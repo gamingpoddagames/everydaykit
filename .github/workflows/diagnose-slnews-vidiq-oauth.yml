@@ -1,0 +1,31 @@
+name: Diagnose SL NEWS vidIQ OAuth
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/diagnose-slnews-vidiq-oauth.yml'
+permissions:
+  contents: read
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Inspect public OAuth metadata only
+        run: |
+          python3 - <<'PY'
+          import urllib.request, urllib.error, json
+          base='https://mcp.vidiq.com'
+          paths=['/.well-known/oauth-protected-resource','/.well-known/oauth-authorization-server/mcp','/.well-known/oauth-authorization-server','/.well-known/openid-configuration/mcp','/mcp/.well-known/openid-configuration','/.well-known/openid-configuration']
+          fields=('resource','authorization_servers','issuer','authorization_endpoint','token_endpoint','registration_endpoint','client_id_metadata_document_supported','scopes_supported','grant_types_supported')
+          for p in paths:
+              try:
+                  req=urllib.request.Request(base+p, headers={'Accept':'application/json','User-Agent':'SLNEWS-OAuth-Diagnostics/1.0'})
+                  with urllib.request.urlopen(req, timeout=10) as r:
+                      d=json.loads(r.read(65536))
+                      print(p, r.status, r.geturl(), json.dumps({k:d[k] for k in fields if k in d}))
+              except urllib.error.HTTPError as e:
+                  print(p, 'HTTP', e.code)
+              except Exception as e:
+                  print(p, type(e).__name__)
+          PY
