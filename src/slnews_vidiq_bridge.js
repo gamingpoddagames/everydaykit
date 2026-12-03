@@ -23,9 +23,9 @@ const headers = {"Cache-Control":"no-store", "Referrer-Policy":"no-referrer",
 function json(value, status=200, extra={}) {
   return new Response(JSON.stringify(value), {status, headers:{...headers, "Content-Type":"application/json", ...extra}});
 }
-function page(message, status=200, extra={}) {
+function page(message, status=200, extra={}, nonce="") {
   const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-  return new Response('<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SL NEWS 24/7 publishing connection</title><style>body{background:#0a1830;color:#fff;font:18px/1.6 system-ui;max-width:680px;margin:8vh auto;padding:24px}main{background:#ac1933;border:3px solid white;border-radius:24px;padding:28px}button{padding:14px 22px;background:#ffe44f;color:#15243a;border:0;border-radius:10px;font-weight:700}a{color:#ffe44f}</style><main><h1>SL NEWS 24/7</h1><p>'+esc(message)+'</p>'+(status===200&&message==="Connect the existing vidIQ account for direct Public news publishing from the existing GitHub news workflow."?'<form method="POST" action="/slnews247/vidiq/start"><button>Connect existing vidIQ account</button></form>':"")+'</main></html>',
+  return new Response('<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SL NEWS 24/7 publishing connection</title><style>body{background:#0a1830;color:#fff;font:18px/1.6 system-ui;max-width:680px;margin:8vh auto;padding:24px}main{background:#ac1933;border:3px solid white;border-radius:24px;padding:28px}button{padding:14px 22px;background:#ffe44f;color:#15243a;border:0;border-radius:10px;font-weight:700}a{color:#ffe44f}</style><main><h1>SL NEWS 24/7</h1><p>'+esc(message)+'</p>'+(status===200&&message==="Connect the existing vidIQ account for direct Public news publishing from the existing GitHub news workflow."?'<form method="POST" action="/slnews247/vidiq/start"><input type="hidden" name="nonce" value="'+esc(nonce)+'"><button>Connect existing vidIQ account</button></form>':"")+'</main></html>',
     {status,headers:{...headers,"Content-Type":"text/html; charset=utf-8",...extra}});
 }
 function base64(bytes) { return btoa(String.fromCharCode(...bytes)); }
@@ -158,11 +158,24 @@ async function accessToken(env) {
 }
 export async function handleNewsVidiq(req,env) {
   const url=new URL(req.url),path=url.pathname;
-  if(path.endsWith("/connect")&&req.method==="GET")
-    return page("Connect the existing vidIQ account for direct Public news publishing from the existing GitHub news workflow.");
+  if(path.endsWith("/connect")&&req.method==="GET"){
+    const nonce=random();
+    return page("Connect the existing vidIQ account for direct Public news publishing from the existing GitHub news workflow.",200,
+      {"Set-Cookie":"__Host-slnews_vidiq_start="+nonce+"; Max-Age=600; Path=/; Secure; HttpOnly; SameSite=Strict"},nonce);
+  }
   if(!ready(env))return json({error:"storage_not_configured"},503);
   if(path.endsWith("/start")&&req.method==="POST"){
-    if(req.headers.get("Origin")!==url.origin)return page("Invalid connection request.",403);
+    const origin=req.headers.get("Origin");
+    if(origin&&origin!=="null"&&origin!==url.origin)return page("Invalid connection request.",403);
+    if(req.headers.get("Sec-Fetch-Site")==="cross-site")return page("Invalid connection request.",403);
+    // Referrer-Policy: no-referrer can produce an opaque Origin on form POST.
+    // Require an unpredictable same-browser nonce even when Origin is present.
+    let form;
+    try{form=await req.formData();}catch{return page("Invalid connection request. Open the connection page again.",403);}
+    const nonce=form.get("nonce");
+    if(typeof nonce!=="string"||!/^[-_A-Za-z0-9]{43}$/.test(nonce)||
+       nonce!==cookie(req,"__Host-slnews_vidiq_start"))
+      return page("Invalid connection request. Open the connection page again in your browser with cookies enabled.",403);
     try{
       const reg=await fetch(REGISTER,{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({client_name:"SL NEWS 24/7 GitHub Publisher",client_uri:"https://slnews247live.blogspot.com/",
