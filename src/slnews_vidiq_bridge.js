@@ -2,7 +2,7 @@
 // Existing TikTok/FreeSignal credentials and tokens are never read or changed.
 const MCP = "https://mcp.vidiq.com/mcp";
 const TOKEN = MCP + "/token";
-const REGISTER = MCP + "/register";
+
 const BASE = "https://everydaykit.gamingpoddagames.workers.dev/slnews247/vidiq";
 const ACCOUNT = "_000pSUDUpUO5p3zoi4neSwWWUIyukn4lGIr";
 const RECORD = "slnews247-vidiq-oauth-v1";
@@ -15,6 +15,38 @@ const ALLOWED = new Set(["vidiq_social_account_list", "vidiq_video_upload",
   "vidiq_upload_image", "vidiq_social_post_draft_create",
   "vidiq_social_post_draft_update", "vidiq_social_post_draft_get",
   "vidiq_social_post_publish", "vidiq_social_post_status", "vidiq_social_post_list"]);
+
+// Discover provider-advertised endpoints rather than guessing their paths.
+const CLIENT_METADATA = BASE + "/client.json";
+function oauthEndpoint(value) {
+  const u=new URL(value);
+  if(u.origin!==new URL(MCP).origin||u.username||u.password||u.hash)
+    throw Error("oauth_endpoint_not_allowed");
+  return u.href;
+}
+function clientMetadata() {
+  return {client_id:CLIENT_METADATA,client_name:"SL NEWS 24/7 GitHub Publisher",
+    client_uri:"https://slnews247live.blogspot.com/",redirect_uris:[BASE+"/callback"],
+    grant_types:["authorization_code","refresh_token"],response_types:["code"],
+    token_endpoint_auth_method:"none"};
+}
+async function oauthMetadata() {
+  const origin=new URL(MCP).origin;
+  for(const path of ["/.well-known/oauth-authorization-server/mcp","/.well-known/oauth-authorization-server"]){
+    let r;
+    try{r=await fetch(origin+path,{redirect:"error",signal:AbortSignal.timeout(10000)});}catch{continue;}
+    if(!r.ok)continue;
+    let d;
+    try{d=await r.json();}catch{continue;}
+    if(d.issuer!==MCP&&d.issuer!==origin)continue;
+    if(!d.authorization_endpoint||!d.token_endpoint)continue;
+    return {authorize:oauthEndpoint(d.authorization_endpoint),token:oauthEndpoint(d.token_endpoint),
+      register:d.registration_endpoint?oauthEndpoint(d.registration_endpoint):null,
+      metadataClient:d.client_id_metadata_document_supported===true};
+  }
+  throw Error("oauth_discovery_failed");
+}
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const headers = {"Cache-Control":"no-store", "Referrer-Policy":"no-referrer",
@@ -145,7 +177,7 @@ async function accessToken(env) {
   if(!raw)throw Error("connection_required");
   let saved=await open(raw,env.TIKTOK_ENCRYPTION_SECRET);
   if(saved.expires_at>Date.now()+120000)return saved.access_token;
-  const r=await fetch(TOKEN,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},
+  const r=await fetch(oauthEndpoint(saved.token_endpoint||TOKEN),{method:"POST",redirect:"error",headers:{"Content-Type":"application/x-www-form-urlencoded"},
     body:new URLSearchParams({grant_type:"refresh_token",refresh_token:saved.refresh_token,
       client_id:saved.client_id,resource:MCP}).toString(),signal:AbortSignal.timeout(15000)});
   if(!r.ok)throw Error("connection_refresh_required");
@@ -158,6 +190,7 @@ async function accessToken(env) {
 }
 export async function handleNewsVidiq(req,env) {
   const url=new URL(req.url),path=url.pathname;
+  if(path.endsWith("/client.json")&&req.method==="GET")return json(clientMetadata());
   if(path.endsWith("/connect")&&req.method==="GET"){
     const nonce=random();
     return page("Connect the existing vidIQ account for direct Public news publishing from the existing GitHub news workflow.",200,
@@ -177,24 +210,32 @@ export async function handleNewsVidiq(req,env) {
        nonce!==cookie(req,"__Host-slnews_vidiq_start"))
       return page("Invalid connection request. Open the connection page again in your browser with cookies enabled.",403);
     try{
-      const reg=await fetch(REGISTER,{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({client_name:"SL NEWS 24/7 GitHub Publisher",client_uri:"https://slnews247live.blogspot.com/",
-          redirect_uris:[BASE+"/callback"],grant_types:["authorization_code","refresh_token"],
-          response_types:["code"],token_endpoint_auth_method:"none"}),signal:AbortSignal.timeout(15000)});
-      if(!reg.ok)throw Error("registration_failed");
-      const client=await reg.json();
-      if(!client.client_id)throw Error("registration_failed");
+      const meta=await oauthMetadata();
+      let client;
+      if(meta.metadataClient){
+        client={client_id:CLIENT_METADATA};
+      }else if(meta.register){
+        const {client_id,...registration}=clientMetadata();
+        const reg=await fetch(meta.register,{method:"POST",redirect:"error",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify(registration),signal:AbortSignal.timeout(15000)});
+        if(!reg.ok)throw Error("registration_http_"+reg.status);
+        client=await reg.json();
+        if(!client.client_id)throw Error("registration_missing_client");
+      }else throw Error("registration_not_supported");
       const verifier=random(),state=random();
-      const saved={client_id:client.client_id,verifier,state,expires:Date.now()+600000};
+      const saved={client_id:client.client_id,token_endpoint:meta.token,verifier,state,expires:Date.now()+600000};
       const value=url64(encoder.encode(await seal(saved,env.TIKTOK_ENCRYPTION_SECRET)));
-      const auth=new URL(MCP+"/authorize");
+      const auth=new URL(meta.authorize);
       for(const [k,v]of Object.entries({client_id:client.client_id,response_type:"code",scope:"api",
         redirect_uri:BASE+"/callback",state,code_challenge_method:"S256",
         code_challenge:url64(new Uint8Array(await crypto.subtle.digest("SHA-256",encoder.encode(verifier)))),resource:MCP}))
         auth.searchParams.set(k,v);
       return new Response(null,{status:303,headers:{...headers,Location:auth.href,
         "Set-Cookie":"slnews_vidiq_state="+value+"; Max-Age=600; Path=/slnews247/vidiq/; Secure; HttpOnly; SameSite=Lax"}});
-    }catch{return page("The publishing connection could not start. No account was changed.",502);}
+    }catch(e){
+      const code=/^(oauth_discovery_failed|oauth_endpoint_not_allowed|registration_http_[0-9]{3}|registration_missing_client|registration_not_supported)$/.test(e?.message||"")?e.message:"oauth_start_failed";
+      return page("The publishing connection could not start. No account was changed. ("+code+")",502);
+    }
   }
   if(path.endsWith("/callback")&&req.method==="GET"){
     try{
@@ -209,7 +250,7 @@ export async function handleNewsVidiq(req,env) {
       const t=await r.json();
       if(!t.access_token||!t.refresh_token)throw Error("incomplete");
       await assertAccount(t.access_token);
-      await env.TIKTOK_AUTH.put(RECORD,await seal({client_id:saved.client_id,
+      await env.TIKTOK_AUTH.put(RECORD,await seal({client_id:saved.client_id,token_endpoint:saved.token_endpoint||TOKEN,
         access_token:t.access_token,refresh_token:t.refresh_token,
         expires_at:Date.now()+Number(t.expires_in||3600)*1000,saved_at:new Date().toISOString()},env.TIKTOK_ENCRYPTION_SECRET));
       return page("The existing SL NEWS 24/7 TikTok account is connected for direct Public publishing from the GitHub news workflow. No video was posted during connection.",200,
