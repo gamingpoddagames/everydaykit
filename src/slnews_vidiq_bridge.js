@@ -235,7 +235,10 @@ export async function handleNewsVidiq(req,env) {
         redirect_uri:BASE+"/callback",state,code_challenge_method:"S256",
         code_challenge:url64(new Uint8Array(await crypto.subtle.digest("SHA-256",encoder.encode(verifier)))),resource:MCP}))
         auth.searchParams.set(k,v);
-      return new Response(null,{status:303,headers:{...headers,Location:auth.href,
+      // An explicit top-level link avoids mobile browsers blocking a cross-origin
+      // form redirect under the strict form-action CSP. Preserve OAuth PKCE/state.
+      const href=auth.href.replaceAll("&","&amp;").replaceAll('"',"&quot;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+      return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SL NEWS 24/7 - Authorize</title><style>body{font:18px/1.6 system-ui;padding:24px;max-width:680px;margin:auto}a{display:inline-block;padding:15px;background:#ffe44f;color:#15243a;border-radius:8px;font-weight:bold}</style><h1>SL NEWS 24/7</h1><p>Continue to the official vidIQ authorization page using the same browser and account.</p><p><a href="'+href+'" rel="noreferrer">Continue to vidIQ authorization</a></p></html>',{status:200,headers:{...headers,"Content-Type":"text/html; charset=utf-8",
         "Set-Cookie":"slnews_vidiq_state="+value+"; Max-Age=600; Path=/slnews247/vidiq/; Secure; HttpOnly; SameSite=Lax"}});
     }catch(e){
       const code=/^(oauth_discovery_failed|oauth_endpoint_not_allowed|registration_http_[0-9]{3}|registration_missing_client|registration_not_supported)$/.test(e?.message||"")?e.message:"oauth_start_failed";
