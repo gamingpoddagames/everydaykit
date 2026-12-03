@@ -29,3 +29,23 @@ jobs:
               except Exception as e:
                   print(p, type(e).__name__)
           PY
+      - name: Inspect live Cloudflare connection page
+        run: |
+          python3 - <<'PY'
+          import urllib.request, urllib.error, json
+          from html.parser import HTMLParser
+          base='https://everydaykit.gamingpoddagames.workers.dev/slnews247/vidiq'
+          for path in ('/connect','/client.json'):
+              try:
+                  req=urllib.request.Request(base+path,headers={'User-Agent':'Mozilla/5.0','Accept':'*/*'})
+                  with urllib.request.urlopen(req,timeout=20) as r:
+                      raw=r.read(65536).decode()
+                      print(path,r.status,r.geturl(),r.headers.get('Content-Type'))
+                      if path=='/connect':
+                          print('Connection form present:', '/slnews247/vidiq/start' in raw)
+                      else:
+                          data=json.loads(raw)
+                          print('Client metadata valid:',data.get('client_id')==base+'/client.json' and base+'/callback' in data.get('redirect_uris',[]))
+              except Exception as e:
+                  print(path,type(e).__name__,getattr(e,'code',None))
+          PY
