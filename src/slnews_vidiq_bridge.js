@@ -217,16 +217,28 @@ export async function handleNewsVidiq(req,env) {
     try{
       const meta=await oauthMetadata();
       let client;
-      if(meta.metadataClient){
-        client={client_id:CLIENT_METADATA};
-      }else if(meta.register){
-        const {client_id,...registration}=clientMetadata();
-        const reg=await fetch(meta.register,{method:"POST",redirect:"error",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify(registration),signal:AbortSignal.timeout(15000)});
-        if(!reg.ok)throw Error("registration_http_"+reg.status);
-        client=await reg.json();
-        if(!client.client_id)throw Error("registration_missing_client");
-      }else throw Error("registration_not_supported");
+      // Prefer the provider's advertised dynamic registration endpoint so the
+      // exact HTTPS callback is registered explicitly, rather than relying on
+      // the provider fetching the client metadata URL during authorization.
+      if(meta.register){
+        try{
+          const {client_id,...registration}=clientMetadata();
+          const reg=await fetch(meta.register,{method:"POST",redirect:"error",headers:{"Content-Type":"application/json","Accept":"application/json"},
+            body:JSON.stringify(registration),signal:AbortSignal.timeout(15000)});
+          if(!reg.ok)throw Error("registration_http_"+reg.status);
+          const registered=await reg.json();
+          if(typeof registered.client_id!=="string"||!registered.client_id)throw Error("registration_missing_client");
+          if(registered.token_endpoint_auth_method&&registered.token_endpoint_auth_method!=="none")
+            throw Error("registration_not_supported");
+          if(Array.isArray(registered.redirect_uris)&&!registered.redirect_uris.includes(BASE+"/callback"))
+            throw Error("registration_not_supported");
+          client=registered;
+        }catch(e){
+          if(!meta.metadataClient)throw e;
+        }
+      }
+      if(!client&&meta.metadataClient)client={client_id:CLIENT_METADATA};
+      if(!client)throw Error("registration_not_supported");
       const verifier=random(),state=random();
       const saved={client_id:client.client_id,token_endpoint:meta.token,verifier,state,expires:Date.now()+600000};
       const value=url64(encoder.encode(await seal(saved,env.TIKTOK_ENCRYPTION_SECRET)));
@@ -250,7 +262,7 @@ export async function handleNewsVidiq(req,env) {
       if(url.searchParams.has("error"))throw Error("denied");
       const saved=await open(decoder.decode(from64(cookie(req,"slnews_vidiq_state"))),env.TIKTOK_ENCRYPTION_SECRET);
       if(saved.expires<Date.now()||saved.state!==url.searchParams.get("state")||!url.searchParams.get("code"))throw Error("state");
-      const r=await fetch(TOKEN,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},
+      const r=await fetch(oauthEndpoint(saved.token_endpoint||TOKEN),{method:"POST",redirect:"error",headers:{"Content-Type":"application/x-www-form-urlencoded"},
         body:new URLSearchParams({grant_type:"authorization_code",client_id:saved.client_id,
           code:url.searchParams.get("code"),code_verifier:saved.verifier,redirect_uri:BASE+"/callback",resource:MCP}).toString(),
         signal:AbortSignal.timeout(20000)});
