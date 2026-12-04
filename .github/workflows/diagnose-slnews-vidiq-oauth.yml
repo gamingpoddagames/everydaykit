@@ -90,3 +90,27 @@ jobs:
           except Exception as e:
               print('Diagnostic failed:',type(e).__name__)
           PY
+
+      - name: Check provider callback registration policy
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, urllib.error
+          base='https://everydaykit.gamingpoddagames.workers.dev/slnews247/vidiq'
+          try:
+              with urllib.request.urlopen(base+'/client.json',timeout=15) as response:
+                  metadata=json.load(response)
+              metadata.pop('client_id',None)
+              req=urllib.request.Request('https://mcp.vidiq.com/mcp/register',data=json.dumps(metadata).encode(),headers={'Content-Type':'application/json','Accept':'application/json','User-Agent':'SLNEWS-OAuth-Diagnostics/1.0'})
+              with urllib.request.urlopen(req,timeout=20) as response:
+                  registered=json.load(response)
+                  print('Provider registration status:',response.status,'callback present:',base+'/callback' in registered.get('redirect_uris',[]),'client issued:',bool(registered.get('client_id')))
+          except urllib.error.HTTPError as e:
+              body=e.read(65536).decode(errors='replace')
+              print('Provider registration status:',e.code,'redirect rejected:', 'redirect_uri is not allowed' in body or 'invalid_redirect_uri' in body)
+              try:
+                  d=json.loads(body)
+                  print('Provider error:',str(d.get('detail') or d.get('error_description') or d.get('error'))[:200] if 'redirect' in body.lower() else 'non-redirect registration error')
+              except ValueError: pass
+          except Exception as e:
+              print('Provider registration test:',type(e).__name__)
+          PY
