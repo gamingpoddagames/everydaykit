@@ -49,3 +49,44 @@ jobs:
               except Exception as e:
                   print(path,type(e).__name__,getattr(e,'code',None))
           PY
+
+      - name: Verify exact registered callback before sign-in (no account access)
+        run: |
+          python3 - <<'PY'
+          import urllib.request, urllib.error, urllib.parse, http.cookiejar, json
+          from html.parser import HTMLParser
+          base='https://everydaykit.gamingpoddagames.workers.dev/slnews247/vidiq'
+          class Parse(HTMLParser):
+              nonce=None
+              authorization=None
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if tag=='input' and a.get('name')=='nonce': self.nonce=a.get('value')
+                  if tag=='a' and (a.get('href') or '').startswith('https://mcp.vidiq.com/mcp/authorize?'):
+                      self.authorization=a['href']
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),NoRedirect())
+          try:
+              with opener.open(base+'/connect',timeout=20) as response:
+                  page=Parse(); page.feed(response.read(65536).decode())
+              assert page.nonce
+              request=urllib.request.Request(base+'/start',data=urllib.parse.urlencode({'nonce':page.nonce}).encode(),headers={'Origin':'https://everydaykit.gamingpoddagames.workers.dev','Content-Type':'application/x-www-form-urlencoded'})
+              with opener.open(request,timeout=45) as response:
+                  auth=Parse(); auth.feed(response.read(65536).decode())
+              assert auth.authorization
+              args=urllib.parse.parse_qs(urllib.parse.urlsplit(auth.authorization).query)
+              assert args.get('redirect_uri')==[base+'/callback']
+              print('Exact callback matched; client type:', 'metadata URL' if args.get('client_id',[''])[0].startswith('https://') else 'registered client')
+              with opener.open(auth.authorization,timeout=20) as response:
+                  body=response.read(65536).decode(errors='replace')
+                  print('Authorization endpoint HTTP',response.status,'redirect rejected:', 'redirect_uri is not allowed' in body)
+          except urllib.error.HTTPError as e:
+              body=e.read(65536).decode(errors='replace')
+              print('OAuth HTTP',e.code,'redirect rejected:', 'redirect_uri is not allowed' in body)
+              if 300<=e.code<400:
+                  location=urllib.parse.urlsplit(e.headers.get('Location',''))
+                  print('Provider redirect host:',location.hostname)
+          except Exception as e:
+              print('Diagnostic failed:',type(e).__name__)
+          PY
